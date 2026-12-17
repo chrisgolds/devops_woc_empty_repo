@@ -1,19 +1,18 @@
 /**
- * Unit tests for the FileVault Express apps (src/azure-sa and src/aws-s3).
+ * Unit tests for the FileVault Express app (index.js).
  *
  * Run with:  npm test   (or: node --test)
  *
  * Uses only Node's built-in test runner (node:test), so no extra test
- * dependencies are needed. Each app's own dependencies must be installed
- * (npm ci inside src/azure-sa and src/aws-s3).
+ * dependencies are needed beyond the project's own (npm ci).
  *
  * No server is started and no port is opened: the app's listen() call is
  * disabled and each request is handed straight to the Express app as an
  * in-memory request/response pair.
  *
- * The cloud SDKs are replaced with in-memory fakes, so no Azure/AWS
- * credentials or network access are needed. Each app runs inside a temporary
- * working directory so the real filesData.json files are never modified.
+ * The Azure Storage SDK is replaced with an in-memory fake, so no Azure
+ * credentials or network access are needed. The app runs inside a temporary
+ * working directory so the real filesData.json is never modified.
  */
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -94,11 +93,11 @@ async function inject(app, method, url, form) {
 // ---------------------------------------------------------------------------
 
 /**
- * Loads an app's index.js with the given modules mocked, inside a fresh temp
+ * Loads the app entry file with the given modules mocked, inside a fresh temp
  * directory, and returns helpers for sending requests to it. The app's
  * listen() call is replaced with a no-op, so no port is ever opened.
  */
-function loadApp(appDir, mocks, { seedFiles } = {}) {
+function loadApp(entry, mocks, { seedFiles } = {}) {
     const originalCwd = process.cwd();
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'filevault-test-'));
     process.chdir(tmpDir);
@@ -114,7 +113,7 @@ function loadApp(appDir, mocks, { seedFiles } = {}) {
             return mocks[request];
         }
         const loaded = originalLoad.call(this, request, parent, isMain);
-        if (request === 'express' && parent && parent.filename.startsWith(appDir)) {
+        if (request === 'express' && parent && parent.filename === entry) {
             // Wrap express() so we can grab the app and disable listen().
             const wrapped = (...args) => {
                 const app = loaded(...args);
@@ -127,7 +126,6 @@ function loadApp(appDir, mocks, { seedFiles } = {}) {
         return loaded;
     };
 
-    const entry = path.join(appDir, 'index.js');
     try {
         delete require.cache[require.resolve(entry)];
         require(entry);
@@ -166,15 +164,15 @@ function muteConsoleError() {
 }
 
 // ---------------------------------------------------------------------------
-// Shared tests
+// Tests
 // ---------------------------------------------------------------------------
 
 /**
- * The same behaviour checks run against both apps; only the cloud fake differs.
+ * Behaviour checks for the app's routes, run against a fake cloud SDK.
  * `fake` exposes: reset(), uploads (array of { key, content }), deletes (array
  * of keys), failUpload / failDelete flags.
  */
-function sharedAppTests(name, appDir, createFake) {
+function appTests(name, entry, createFake) {
     describe(name, () => {
         let app;
         let fake;
@@ -182,7 +180,7 @@ function sharedAppTests(name, appDir, createFake) {
 
         before(() => {
             fake = createFake();
-            app = loadApp(appDir, fake.mocks, { seedFiles: seed });
+            app = loadApp(entry, fake.mocks, { seedFiles: seed });
         });
 
         after(() => app.close());
@@ -340,41 +338,6 @@ function createAzureFake() {
     return fake;
 }
 
-function createAwsFake() {
-    const fake = baseFake();
-    class PutObjectCommand {
-        constructor(input) { this.input = input; }
-    }
-    class DeleteObjectCommand {
-        constructor(input) { this.input = input; }
-    }
-    class S3Client {
-        constructor(config) { this.config = config; }
-        async send(command) {
-            if (command instanceof DeleteObjectCommand) {
-                if (fake.failDelete) throw new Error('simulated S3 delete failure');
-                fake.deletes.push(command.input.Key);
-            }
-            return {};
-        }
-    }
-    class Upload {
-        constructor({ client, params }) { Object.assign(this, { client, params }); }
-        async done() {
-            // Consume the read stream (the real SDK would) before the app unlinks the file.
-            const chunks = [];
-            for await (const chunk of this.params.Body) chunks.push(chunk);
-            if (fake.failUpload) throw new Error('simulated S3 upload failure');
-            fake.uploads.push({ key: this.params.Key, content: Buffer.concat(chunks).toString('utf8') });
-        }
-    }
-    fake.mocks = {
-        '@aws-sdk/client-s3': { S3Client, PutObjectCommand, DeleteObjectCommand },
-        '@aws-sdk/lib-storage': { Upload },
-    };
-    return fake;
-}
-
 // ---------------------------------------------------------------------------
 // Suites
 // ---------------------------------------------------------------------------
@@ -382,10 +345,5 @@ function createAwsFake() {
 process.env.AZURE_STORAGE_ACCOUNT_NAME = 'testaccount';
 process.env.AZURE_STORAGE_ACCOUNT_KEY = Buffer.from('test-key').toString('base64');
 process.env.AZURE_CONTAINER_NAME = 'test-container';
-process.env.AWS_REGION = 'eu-west-2';
-process.env.AWS_ACCESS_KEY_ID = 'test-access-key';
-process.env.AWS_SECRET_ACCESS_KEY = 'test-secret-key';
-process.env.S3_BUCKET_NAME = 'test-bucket';
 
-sharedAppTests('Azure Storage Account app (src/azure-sa)', path.join(__dirname, 'src', 'azure-sa'), createAzureFake);
-sharedAppTests('AWS S3 app (src/aws-s3)', path.join(__dirname, 'src', 'aws-s3'), createAwsFake);
+appTests('FileVault Azure Storage app (index.js)', path.join(__dirname, 'index.js'), createAzureFake);

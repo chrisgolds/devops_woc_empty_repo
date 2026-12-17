@@ -3,12 +3,12 @@ import globals from "globals";
 
 export default [
   {
-    ignores: ["**/node_modules/**"],
+    ignores: ["**/node_modules/**", "uploads/**"],
   },
   js.configs.recommended,
   {
-    // Express servers (CommonJS, Node)
-    files: ["src/*/index.js", "*.test.js"],
+    // Express server and unit tests (CommonJS, Node)
+    files: ["index.js", "*.test.js"],
     languageOptions: {
       sourceType: "commonjs",
       globals: globals.node,
@@ -16,7 +16,7 @@ export default [
   },
   {
     // Front-end scripts served to the browser
-    files: ["src/*/public/**/*.js"],
+    files: ["public/**/*.js"],
     languageOptions: {
       sourceType: "script",
       globals: globals.browser,

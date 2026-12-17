@@ -12,5 +12,5 @@ jobs:
         cache: npm
     - name: Install modules
       run: npm ci
-    - name: Run uni tests
+    - name: Run unit tests
       run: npm run test

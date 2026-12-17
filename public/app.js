@@ -1,3 +1,5 @@
+/* exported deleteFile */ // called from the inline onclick handlers built in loadFiles
+
 document.getElementById('noteForm').addEventListener('submit', async function(e) {
     e.preventDefault();
 
