@@ -8,7 +8,7 @@ export default [
   js.configs.recommended,
   {
     // Express servers (CommonJS, Node)
-    files: ["src/*/index.js"],
+    files: ["src/*/index.js", "*.test.js"],
     languageOptions: {
       sourceType: "commonjs",
       globals: globals.node,

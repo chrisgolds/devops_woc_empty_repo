@@ -1,0 +1,16 @@
+name: Unit Test Action
+run-name: ${{ github.actor }} running unit test operations on checked-out repository
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - name: Install modules
+      run: npm ci
+    - name: Run uni tests
+      run: npm run test
