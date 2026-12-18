@@ -1,0 +1,22 @@
+{
+  "name": "filevault-azure-blob",
+  "version": "1.0.0",
+  "description": "FileVault application using Azure Blob Storage",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@azure/storage-blob": "^12.34.0",
+    "dotenv": "^8.6.0",
+    "express": "^4.22.3",
+    "multer": "^1.4.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
+  }
+}
