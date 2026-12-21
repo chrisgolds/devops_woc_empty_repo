@@ -321,6 +321,7 @@ function createAzureFake() {
         getContainerClient(containerName) {
             return {
                 containerName,
+                async createIfNotExists() {},
                 getBlockBlobClient: (blobName) => ({
                     async uploadFile(filePath) {
                         if (fake.failUpload) throw new Error('simulated Azure upload failure');
@@ -342,6 +343,7 @@ function createAzureFake() {
 // Suites
 // ---------------------------------------------------------------------------
 
+process.env.NODE_ENV = 'development';
 process.env.AZURE_STORAGE_ACCOUNT_NAME = 'testaccount';
 process.env.AZURE_STORAGE_ACCOUNT_KEY = Buffer.from('test-key').toString('base64');
 process.env.AZURE_CONTAINER_NAME = 'test-container';
