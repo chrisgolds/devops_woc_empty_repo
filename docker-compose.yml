@@ -1,0 +1,53 @@
+services:
+  web:
+    build: .
+    ports:
+      - 3000:3000
+    environment:
+      - NODE_ENV=production
+      - AZURE_STORAGE_ACCOUNT_NAME=${AZURE_STORAGE_ACCOUNT_NAME}
+      - AZURE_STORAGE_ACCOUNT_KEY=${AZURE_STORAGE_ACCOUNT_KEY}
+      - AZURE_CONTAINER_NAME=${AZURE_CONTAINER_NAME}
+      - PORT=3000
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||3000)+'/files').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Runs the app against Azurite, a local Azure Storage emulator, so no Azure
+  # account is needed. Start with: docker compose --profile dev up dev
+  # Then open http://localhost:3001
+  dev:
+    profiles: ["dev"]
+    build: .
+    ports:
+      - 3001:3000
+    volumes:
+      - .:/usr/local/app
+      - /usr/local/app/node_modules
+    environment:
+      - NODE_ENV=development
+      - AZURE_STORAGE_ACCOUNT_NAME=${AZURITE_ACCOUNT_NAME}
+      - AZURE_STORAGE_ACCOUNT_KEY=${AZURITE_ACCOUNT_KEY}
+      - AZURE_CONTAINER_NAME=${AZURE_CONTAINER_NAME}
+      - AZURITE_HOST=azurite
+      - PORT=3000
+    depends_on:
+      - azurite
+
+  azurite:
+    profiles: ["dev"]
+    image: mcr.microsoft.com/azure-storage/azurite
+    # Blob service only; --skipApiVersionCheck lets newer SDK versions connect.
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --skipApiVersionCheck
+    environment:
+      # Makes Azurite accept the same account the dev service uses.
+      - AZURITE_ACCOUNTS=${AZURITE_ACCOUNT_NAME}:${AZURITE_ACCOUNT_KEY}
+    ports:
+      - 10000:10000   # reachable from the host, e.g. with Azure Storage Explorer
+    volumes:
+      - azurite-data:/data
+
+volumes:
+  azurite-data:

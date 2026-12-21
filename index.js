@@ -11,17 +11,27 @@ const PORT = process.env.PORT || 3000;
 
 const upload = multer({ dest: 'uploads/' });
 
-const sharedKeyCredential = new StorageSharedKeyCredential(
-    process.env.AZURE_STORAGE_ACCOUNT_NAME,
-    process.env.AZURE_STORAGE_ACCOUNT_KEY
-);
+const isProduction = process.env.NODE_ENV === 'production';
 
-const blobServiceClient = new BlobServiceClient(
-    `https://${process.env.AZURE_STORAGE_ACCOUNT_NAME}.blob.core.windows.net`,
-    sharedKeyCredential
-);
+const storage = {
+        accountName: process.env.AZURE_STORAGE_ACCOUNT_NAME,
+        accountKey: process.env.AZURE_STORAGE_ACCOUNT_KEY,
+        url: isProduction ?
+            `https://${process.env.AZURE_STORAGE_ACCOUNT_NAME}.blob.core.windows.net`
+            : `http://${process.env.AZURITE_HOST || '127.0.0.1'}:10000/${process.env.AZURE_STORAGE_ACCOUNT_NAME}`,
+        containerName: process.env.AZURE_CONTAINER_NAME,
+    }
 
-const containerClient = blobServiceClient.getContainerClient(process.env.AZURE_CONTAINER_NAME);
+const sharedKeyCredential = new StorageSharedKeyCredential(storage.accountName, storage.accountKey);
+const blobServiceClient = new BlobServiceClient(storage.url, sharedKeyCredential);
+const containerClient = blobServiceClient.getContainerClient(storage.containerName);
+
+if (!isProduction) {
+    console.log(`Using Azurite storage emulator at ${storage.url}`);
+    // A fresh emulator starts empty, so create the container there on startup.
+    containerClient.createIfNotExists()
+        .catch(err => console.error('Error creating container:', err));
+}
 
 const filesDataPath = './filesData.json';
 
