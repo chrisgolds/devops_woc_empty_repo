@@ -60,7 +60,7 @@ resource "azurerm_container_app_environment" "aca_env" {
 locals {
   environments = toset(["dev", "prod"])
 
-  github_repo = "chrisgolds/devops_woc_empty_repo"
+  github_repo = "chrisgolds@51860807/devops_woc_empty_repo@1500624084"
 
   app_secrets = {
     AZURESTORAGEACCOUNTNAME = "AZURE_STORAGE_ACCOUNT_NAME"
@@ -124,7 +124,7 @@ resource "azurerm_container_app" "aca" {
     max_replicas = 1
 
     container {
-      name = "filevault"
+      name   = "filevault"
       image  = "mcr.microsoft.com/k8se/quickstart:latest"
       cpu    = 0.25
       memory = "0.5Gi"
