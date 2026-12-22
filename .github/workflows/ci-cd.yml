@@ -1,0 +1,115 @@
+name: CI/CD
+run-name: ${{ github.actor }} building and deploying ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  ACR_NAME: chriswocdevopsacr
+  IMAGE_REPOSITORY: chriswocdevopsacr.azurecr.io/filevault
+  RESOURCE_GROUP: chris-woc-devops
+
+jobs:
+  lint:
+    uses: ./.github/workflows/eslint.yml
+
+  test:
+    uses: ./.github/workflows/test.yml
+
+  sonarqube:
+    uses: ./.github/workflows/build-analyze.yml
+    secrets: inherit
+
+  build-and-push:
+    name: Build and push image
+    needs: [lint, test, sonarqube]
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'master' && 'prod' || 'dev' }}
+    env:
+      DEPLOY_ENV: ${{ github.ref_name == 'master' && 'prod' || 'dev' }}
+    outputs:
+      image: ${{ steps.tags.outputs.image }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to Azure Container Registry
+        run: az acr login --name "$ACR_NAME"
+
+      - name: Work out image tags
+        id: tags
+        run: echo "image=$IMAGE_REPOSITORY:$DEPLOY_ENV-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --tag "${{ steps.tags.outputs.image }}" \
+            --tag "$IMAGE_REPOSITORY:$DEPLOY_ENV-latest" \
+            .
+
+      - name: Push image
+        run: docker push --all-tags "$IMAGE_REPOSITORY"
+
+  deploy:
+    name: Deploy to Azure Container Apps
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref_name == 'master' && 'prod' || 'dev' }}
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-${{ github.ref_name == 'master' && 'prod' || 'dev' }}
+      cancel-in-progress: false
+    env:
+      CONTAINER_APP: chriswocdevopsaca-${{ github.ref_name == 'master' && 'prod' || 'dev' }}
+      IMAGE: ${{ needs.build-and-push.outputs.image }}
+    steps:
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install Container Apps CLI extension
+        run: az extension add --name containerapp --upgrade --yes
+
+      - name: Deploy new image
+        id: deploy
+        run: |
+          az containerapp update \
+            --name "$CONTAINER_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --image "$IMAGE" \
+            --output none
+          fqdn=$(az containerapp show \
+            --name "$CONTAINER_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query properties.configuration.ingress.fqdn --output tsv)
+          echo "url=https://$fqdn" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        run: |
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --max-time 20 "${{ steps.deploy.outputs.url }}/files" > /dev/null; then
+              echo "App is up at ${{ steps.deploy.outputs.url }}"
+              exit 0
+            fi
+            echo "Attempt $attempt failed; retrying in 10s"
+            sleep 10
+          done
+          echo "App did not respond at ${{ steps.deploy.outputs.url }}/files"
+          exit 1

@@ -1,6 +1,6 @@
 name: ESLint Action
 run-name: ${{ github.actor }} running ESLint operations on checked-out repository
-on: push
+on: workflow_call
 jobs:
   build:
     runs-on: ubuntu-latest
