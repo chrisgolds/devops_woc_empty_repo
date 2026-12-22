@@ -246,3 +246,152 @@ output "github_actions_variables" {
 output "container_app_urls" {
   value = { for env in local.environments : env => "https://${azurerm_container_app.aca[env].ingress[0].fqdn}" }
 }
+
+# ---------------------------------------------------------------------------
+# Azure Monitor: storage logging and alerts
+# ---------------------------------------------------------------------------
+
+variable "alert_email" {
+  description = "Email address that receives Azure Monitor alert notifications. Set via TF_VAR_alert_email or a (git-ignored) .tfvars file."
+  type        = string
+}
+
+locals {
+  blocked_extensions = [
+    "sh", "bash", "zsh", "ps1", "psm1", "bat", "cmd", "vbs", "vbe", "js", "jse",
+    "wsf", "hta", "py", "pl", "rb", "php", "exe", "dll", "msi", "scr", "com",
+    "jar", "bin", "elf", "app", "dmg", "pkg", "deb", "rpm", "apk",
+  ]
+
+  blocked_extensions_kql = join(", ", [for e in local.blocked_extensions : "\"${e}\""])
+}
+
+# The storage account was created outside Terraform, so it is read, not managed.
+data "azurerm_storage_account" "filevault" {
+  name                = "chriswocdevopsfilevault"
+  resource_group_name = azurerm_resource_group.rg.name
+}
+
+resource "azurerm_monitor_diagnostic_setting" "filevault_blob" {
+  name                       = "filevault-blob-to-log-analytics"
+  target_resource_id         = "${data.azurerm_storage_account.filevault.id}/blobServices/default"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.log_analytics_workspace.id
+
+  enabled_log {
+    category = "StorageRead"
+  }
+
+  enabled_log {
+    category = "StorageWrite"
+  }
+
+  enabled_log {
+    category = "StorageDelete"
+  }
+
+  enabled_metric {
+    category = "Transaction"
+  }
+}
+
+resource "azurerm_monitor_action_group" "security" {
+  name                = "chriswocdevops-security-alerts"
+  resource_group_name = azurerm_resource_group.rg.name
+  short_name          = "wocsecurity"
+
+  email_receiver {
+    name                    = "owner"
+    email_address           = var.alert_email
+    use_common_alert_schema = true
+  }
+}
+
+# Fires when the app sees an upload attempt with a script or executable
+# extension (dev or prod), whether or not the upload then succeeds.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "app_blocked_upload" {
+  name                 = "filevault-app-script-upload-attempt"
+  resource_group_name  = azurerm_resource_group.rg.name
+  location             = azurerm_resource_group.rg.location
+  description          = "An upload of a script or executable file type was attempted through the File Vault app."
+  severity             = 1
+  scopes               = [azurerm_log_analytics_workspace.log_analytics_workspace.id]
+  evaluation_frequency = "PT5M"
+  window_duration      = "PT5M"
+
+  criteria {
+    query                   = <<-KQL
+      ContainerAppConsoleLogs_CL
+      | where Log_s has "file_upload_attempt"
+      | extend e = parse_json(Log_s)
+      | where tostring(e.event) == "file_upload_attempt"
+      | extend Extension = tolower(tostring(e.extension)), OriginalName = tostring(e.originalName), BlobName = tostring(e.blobName)
+      | where Extension in (${local.blocked_extensions_kql})
+      | project TimeGenerated, App = ContainerAppName_s, Revision = RevisionName_s, OriginalName, Extension, BlobName
+      KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 0
+
+    dimension {
+      name     = "App"
+      operator = "Include"
+      values   = ["*"]
+    }
+
+    failing_periods {
+      minimum_failing_periods_to_trigger_alert = 1
+      number_of_evaluation_periods             = 1
+    }
+  }
+
+  auto_mitigation_enabled = false
+
+  action {
+    action_groups = [azurerm_monitor_action_group.security.id]
+  }
+}
+
+# Fires when a script or executable blob is written to the storage account by
+# any route, including ones that bypass the app (e.g. with the account key).
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "storage_blocked_upload" {
+  name                 = "filevault-storage-script-blob-written"
+  resource_group_name  = azurerm_resource_group.rg.name
+  location             = azurerm_resource_group.rg.location
+  description          = "A blob with a script or executable extension was written to chriswocdevopsfilevault."
+  severity             = 1
+  scopes               = [azurerm_log_analytics_workspace.log_analytics_workspace.id]
+  evaluation_frequency = "PT5M"
+  window_duration      = "PT10M"
+
+  criteria {
+    query                   = <<-KQL
+      StorageBlobLogs
+      | where AccountName == "${data.azurerm_storage_account.filevault.name}"
+      | where OperationName in ("PutBlob", "PutBlockList", "CopyBlob", "PutBlobFromUrl")
+      | extend BlobPath = tostring(parse_url(Uri).Path)
+      | extend Extension = tolower(extract(@"\.([A-Za-z0-9]+)$", 1, BlobPath))
+      | where Extension in (${local.blocked_extensions_kql})
+      | project TimeGenerated, OperationName, StatusText, BlobPath, Extension, CallerIpAddress, AuthenticationType
+      KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 0
+
+    failing_periods {
+      minimum_failing_periods_to_trigger_alert = 1
+      number_of_evaluation_periods             = 1
+    }
+  }
+
+  auto_mitigation_enabled = false
+
+  # StorageBlobLogs only appears in the workspace after the first logs arrive,
+  # so Azure cannot validate this query when the rule is first created.
+  skip_query_validation = true
+
+  action {
+    action_groups = [azurerm_monitor_action_group.security.id]
+  }
+
+  depends_on = [azurerm_monitor_diagnostic_setting.filevault_blob]
+}
