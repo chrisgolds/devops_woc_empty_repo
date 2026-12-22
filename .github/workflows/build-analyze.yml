@@ -1,6 +1,6 @@
 name: Build and Analyze
 run-name: ${{ github.actor }} building and analysing code using SonarQube server
-on: push
+on: workflow_call
 jobs:
   sonarqube:
     name: SonarQube

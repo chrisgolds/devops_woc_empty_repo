@@ -1,6 +1,6 @@
 name: Unit Test Action
 run-name: ${{ github.actor }} running unit test operations on checked-out repository
-on: push
+on: workflow_call
 jobs:
   build:
     runs-on: ubuntu-latest

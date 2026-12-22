@@ -3,7 +3,7 @@ FROM node:latest
 WORKDIR /usr/local/app
 COPY images ./images
 COPY public ./public
-COPY uploads ./uploads
+RUN mkdir -p uploads
 COPY app.test.js ./
 COPY eslint.config.mjs ./
 COPY filesData.json ./
