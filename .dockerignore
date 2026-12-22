@@ -76,3 +76,22 @@ yarn-error.log
 
 .env
 .DS_Store
+
+# ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+# Terraform (infrastructure code - not needed in the app image)
+# ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+**/.terraform/
+.terraform.lock.hcl
+*.tf
+*.tf.json
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+.terraformrc
+terraform.rc

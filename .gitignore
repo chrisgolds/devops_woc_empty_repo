@@ -2,3 +2,29 @@ node_modules/
 .env
 .DS_Store
 uploads/
+
+# Terraform
+# Local provider/module cache
+**/.terraform/
+# State files (may contain secrets - keep in a remote backend instead)
+*.tfstate
+*.tfstate.*
+# Crash logs
+crash.log
+crash.*.log
+# Variable files (often contain secrets/credentials)
+*.tfvars
+*.tfvars.json
+# Local override files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# Saved plan files
+*.tfplan
+tfplan
+# CLI config files
+.terraformrc
+terraform.rc
+# NOTE: .terraform.lock.hcl is intentionally NOT ignored - commit it so
+# provider versions stay consistent across machines and CI.
