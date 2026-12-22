@@ -59,8 +59,23 @@ app.post('/upload', upload.single('file'), async (req, res) => {
     }
 
     if (req.file) {
+        // Keep the original extension on the blob name so storage logs show the
+        // file type. Only short alphanumeric extensions are kept.
+        const ext = path.extname(req.file.originalname || '').toLowerCase();
+        const safeExt = /^\.[a-z0-9]{1,10}$/.test(ext) ? ext : '';
+        const blobName = req.file.filename + safeExt;
+
+        // Structured audit line, picked up by Log Analytics
+        // (ContainerAppConsoleLogs_CL) and used by the Azure Monitor alerts.
+        console.log(JSON.stringify({
+            event: 'file_upload_attempt',
+            originalName: req.file.originalname,
+            extension: safeExt.replace('.', ''),
+            blobName,
+            sizeBytes: req.file.size,
+        }));
+
         try {
-            const blobName = req.file.filename;
             const blockBlobClient = containerClient.getBlockBlobClient(blobName);
 
             await blockBlobClient.uploadFile(req.file.path);
@@ -89,6 +104,7 @@ app.delete('/files/:key', async (req, res) => {
     try {
         const blockBlobClient = containerClient.getBlockBlobClient(fileKey);
         await blockBlobClient.delete();
+        console.log(JSON.stringify({ event: 'file_delete', blobName: fileKey }));
 
         files = files.filter(file => file.key !== fileKey);
         saveFilesData(files);

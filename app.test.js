@@ -236,7 +236,13 @@ function appTests(name, entry, createFake) {
                 assert.deepEqual(app.readFilesData().at(-1), { name: 'My report', key });
 
                 // Local temp copy removed
-                assert.equal(app.uploadsDirContents().includes(key), false);
+                assert.equal(app.uploadsDirContents().includes(key.replace(/\.[^.]+$/, '')), false);
+            });
+
+            it('keeps the original file extension on the blob name', async () => {
+                const res = await app.post('/upload', uploadForm({ note: 'Script', filename: 'run.SH' }));
+                assert.equal(res.status, 200);
+                assert.match(fake.uploads.at(-1).key, /\.sh$/);
             });
 
             it('returns 500 and does not record the file when the cloud upload fails', async () => {
