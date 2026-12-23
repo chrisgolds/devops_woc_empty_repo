@@ -3,12 +3,10 @@ services:
     build: .
     ports:
       - 3000:3000
+    env_file:
+      - ./.env
     environment:
       - NODE_ENV=production
-      - AZURE_STORAGE_ACCOUNT_NAME=${AZURE_STORAGE_ACCOUNT_NAME}
-      - AZURE_STORAGE_ACCOUNT_KEY=${AZURE_STORAGE_ACCOUNT_KEY}
-      - AZURE_CONTAINER_NAME=${AZURE_CONTAINER_NAME}
-      - PORT=3000
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||3000)+'/files').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -23,16 +21,14 @@ services:
     build: .
     ports:
       - 3001:3000
+    env_file:
+      - ./.env
     volumes:
       - .:/usr/local/app
       - /usr/local/app/node_modules
     environment:
       - NODE_ENV=development
-      - AZURE_STORAGE_ACCOUNT_NAME=${AZURITE_ACCOUNT_NAME}
-      - AZURE_STORAGE_ACCOUNT_KEY=${AZURITE_ACCOUNT_KEY}
-      - AZURE_CONTAINER_NAME=${AZURE_CONTAINER_NAME}
       - AZURITE_HOST=azurite
-      - PORT=3000
     depends_on:
       - azurite
 

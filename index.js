@@ -51,23 +51,56 @@ const saveFilesData = (files) => {
     fs.writeFileSync(filesDataPath, JSON.stringify(files, null, 2));
 };
 
-// Rebuilds the file list from the blobs in the container, using the display
-// name stored in each blob's metadata (falling back to the blob name).
-const loadFilesFromBlobs = async () => {
-    const blobFiles = [];
-    for await (const blob of containerClient.listBlobsFlat({ includeMetadata: true })) {
-        const storedName = blob.metadata?.[FILE_NAME_METADATA_KEY];
-        let name = blob.name;
-        if (storedName) {
-            try {
-                name = decodeURIComponent(storedName);
-            } catch {
-                name = storedName;
-            }
-        }
-        blobFiles.push({ name, key: blob.name });
+// Display name stored in a blob's metadata, falling back to the blob name.
+const displayNameOf = (blob) => {
+    const storedName = blob.metadata?.[FILE_NAME_METADATA_KEY];
+    if (!storedName) return blob.name;
+    try {
+        return decodeURIComponent(storedName);
+    } catch {
+        return storedName;
     }
-    return blobFiles;
+};
+
+// The blob properties shown in the file table. These come from the live
+// listing, not filesData.json, so they reflect changes made in Azure
+// (for example a lifecycle policy moving a blob to the Cool tier).
+const blobDetailsOf = ({ properties = {} }) => ({
+    size: properties.contentLength,
+    contentType: properties.contentType,
+    createdOn: properties.createdOn,
+    lastModified: properties.lastModified,
+    accessTier: properties.accessTier,
+    accessTierInferred: properties.accessTierInferred,
+    blobType: properties.blobType,
+});
+
+const listBlobs = async () => {
+    const blobs = [];
+    for await (const blob of containerClient.listBlobsFlat({ includeMetadata: true })) {
+        blobs.push(blob);
+    }
+    return blobs;
+};
+
+// Rebuilds the file list from the blobs in the container.
+const loadFilesFromBlobs = async () =>
+    (await listBlobs()).map(blob => ({ name: displayNameOf(blob), key: blob.name }));
+
+// Adds each blob's properties to its file entry. If the listing fails the
+// plain entries are returned, so the table still shows names and keys.
+const withBlobDetails = async (fileList) => {
+    let blobsByKey;
+    try {
+        blobsByKey = new Map((await listBlobs()).map(blob => [blob.name, blob]));
+    } catch (err) {
+        console.error('Error listing blobs for file details:', err);
+        return fileList;
+    }
+    return fileList.map(file => {
+        const blob = blobsByKey.get(file.key);
+        return blob?.properties ? { ...file, ...blobDetailsOf(blob) } : file;
+    });
 };
 
 let files = loadFilesData();
@@ -119,6 +152,8 @@ app.post('/upload', upload.single('file'), async (req, res) => {
 
             await blockBlobClient.uploadFile(req.file.path, {
                 metadata: { [FILE_NAME_METADATA_KEY]: encodeURIComponent(fileName) },
+                // Without this every blob is stored as application/octet-stream.
+                blobHTTPHeaders: { blobContentType: req.file.mimetype || 'application/octet-stream' },
             });
             fs.unlinkSync(req.file.path); // remove the file locally after upload
 
@@ -137,7 +172,7 @@ app.post('/upload', upload.single('file'), async (req, res) => {
 
 app.get('/files', async (req, res) => {
     await filesReady;
-    res.json(files);
+    res.json(await withBlobDetails(files));
 });
 
 app.delete('/files/:key', async (req, res) => {
