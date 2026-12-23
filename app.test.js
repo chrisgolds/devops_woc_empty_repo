@@ -238,6 +238,9 @@ function appTests(name, entry, createFake) {
                 // Display name stored in the blob's metadata
                 assert.deepEqual(fake.uploads[0].metadata, { filename: 'My%20report' });
 
+                // Content type passed through from the browser
+                assert.equal(fake.uploads[0].contentType, 'text/plain');
+
                 // Local temp copy removed
                 assert.equal(app.uploadsDirContents().includes(key.replace(/\.[^.]+$/, '')), false);
             });
@@ -307,11 +310,13 @@ function baseFake() {
         deletes: [],
         failUpload: false,
         failDelete: false,
+        failList: false,
         reset() {
             this.uploads = [];
             this.deletes = [];
             this.failUpload = false;
             this.failDelete = false;
+            this.failList = false;
         },
     };
 }
@@ -333,6 +338,7 @@ function createAzureFake({ existingBlobs = [] } = {}) {
                 containerName,
                 async createIfNotExists() {},
                 async *listBlobsFlat() {
+                    if (fake.failList) throw new Error('simulated Azure list failure');
                     yield* fake.existingBlobs;
                 },
                 getBlockBlobClient: (blobName) => ({
@@ -342,6 +348,7 @@ function createAzureFake({ existingBlobs = [] } = {}) {
                             key: blobName,
                             content: fs.readFileSync(filePath, 'utf8'),
                             metadata: options.metadata,
+                            contentType: options.blobHTTPHeaders?.blobContentType,
                         });
                     },
                     async delete() {
@@ -396,5 +403,84 @@ describe('FileVault cold start with no filesData.json', () => {
         await app.post('/upload', uploadForm({ note: 'Café notes' }));
         assert.deepEqual(fake.uploads.at(-1).metadata, { filename: 'Caf%C3%A9%20notes' });
         assert.equal((await app.get('/files')).json().at(-1).name, 'Café notes');
+    });
+});
+
+describe('FileVault file details from Blob properties', () => {
+    let app;
+    let fake;
+    const createdOn = new Date('2026-12-01T09:30:00Z');
+    const lastModified = new Date('2026-12-02T10:45:00Z');
+
+    before(() => {
+        fake = createAzureFake({
+            existingBlobs: [
+                {
+                    name: 'blob-1.pdf',
+                    metadata: { filename: 'Report' },
+                    properties: {
+                        contentLength: 2048,
+                        contentType: 'application/pdf',
+                        createdOn,
+                        lastModified,
+                        accessTier: 'Cool',
+                        accessTierInferred: false,
+                        blobType: 'BlockBlob',
+                        etag: '"0x1"', // not exposed
+                    },
+                },
+            ],
+        });
+        app = loadApp(path.join(__dirname, 'index.js'), fake.mocks, {
+            seedFiles: [
+                { name: 'Report', key: 'blob-1.pdf' },
+                { name: 'Missing', key: 'gone' }, // no matching blob
+            ],
+        });
+    });
+
+    after(() => app.close());
+
+    beforeEach(() => fake.reset());
+
+    it('adds size, type, tier and dates to each file that has a blob', async () => {
+        const listed = (await app.get('/files')).json();
+        assert.deepEqual(listed, [
+            {
+                name: 'Report',
+                key: 'blob-1.pdf',
+                size: 2048,
+                contentType: 'application/pdf',
+                createdOn: createdOn.toISOString(),
+                lastModified: lastModified.toISOString(),
+                accessTier: 'Cool',
+                accessTierInferred: false,
+                blobType: 'BlockBlob',
+            },
+            { name: 'Missing', key: 'gone' },
+        ]);
+    });
+
+    it('does not write the blob details to filesData.json', async () => {
+        await app.get('/files');
+        assert.deepEqual(app.readFilesData(), [
+            { name: 'Report', key: 'blob-1.pdf' },
+            { name: 'Missing', key: 'gone' },
+        ]);
+    });
+
+    it('still lists the files without details when the blob listing fails', async () => {
+        fake.failList = true;
+        const restore = muteConsoleError();
+        try {
+            const res = await app.get('/files');
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.json(), [
+                { name: 'Report', key: 'blob-1.pdf' },
+                { name: 'Missing', key: 'gone' },
+            ]);
+        } finally {
+            restore();
+        }
     });
 });
