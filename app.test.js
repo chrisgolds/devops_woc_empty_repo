@@ -235,6 +235,9 @@ function appTests(name, entry, createFake) {
                 assert.deepEqual(listed.at(-1), { name: 'My report', key });
                 assert.deepEqual(app.readFilesData().at(-1), { name: 'My report', key });
 
+                // Display name stored in the blob's metadata
+                assert.deepEqual(fake.uploads[0].metadata, { filename: 'My%20report' });
+
                 // Local temp copy removed
                 assert.equal(app.uploadsDirContents().includes(key.replace(/\.[^.]+$/, '')), false);
             });
@@ -313,8 +316,9 @@ function baseFake() {
     };
 }
 
-function createAzureFake() {
+function createAzureFake({ existingBlobs = [] } = {}) {
     const fake = baseFake();
+    fake.existingBlobs = existingBlobs;
     class StorageSharedKeyCredential {
         constructor(accountName, accountKey) {
             Object.assign(this, { accountName, accountKey });
@@ -328,10 +332,17 @@ function createAzureFake() {
             return {
                 containerName,
                 async createIfNotExists() {},
+                async *listBlobsFlat() {
+                    yield* fake.existingBlobs;
+                },
                 getBlockBlobClient: (blobName) => ({
-                    async uploadFile(filePath) {
+                    async uploadFile(filePath, options = {}) {
                         if (fake.failUpload) throw new Error('simulated Azure upload failure');
-                        fake.uploads.push({ key: blobName, content: fs.readFileSync(filePath, 'utf8') });
+                        fake.uploads.push({
+                            key: blobName,
+                            content: fs.readFileSync(filePath, 'utf8'),
+                            metadata: options.metadata,
+                        });
                     },
                     async delete() {
                         if (fake.failDelete) throw new Error('simulated Azure delete failure');
@@ -355,3 +366,35 @@ process.env.AZURE_STORAGE_ACCOUNT_KEY = Buffer.from('test-key').toString('base64
 process.env.AZURE_CONTAINER_NAME = 'test-container';
 
 appTests('FileVault Azure Storage app (index.js)', path.join(__dirname, 'index.js'), createAzureFake);
+
+describe('FileVault cold start with no filesData.json', () => {
+    let app;
+    let fake;
+
+    before(() => {
+        fake = createAzureFake({
+            existingBlobs: [
+                { name: 'blob-1', metadata: { filename: encodeURIComponent('Report – Q4 é') } },
+                { name: 'blob-2', metadata: {} },
+            ],
+        });
+        app = loadApp(path.join(__dirname, 'index.js'), fake.mocks);
+    });
+
+    after(() => app.close());
+
+    it('rebuilds the file list from blob metadata', async () => {
+        const expected = [
+            { name: 'Report – Q4 é', key: 'blob-1' },
+            { name: 'blob-2', key: 'blob-2' }, // no metadata: falls back to the blob name
+        ];
+        assert.deepEqual((await app.get('/files')).json(), expected);
+        assert.deepEqual(app.readFilesData(), expected);
+    });
+
+    it('URI-encodes non-ASCII display names in the metadata', async () => {
+        await app.post('/upload', uploadForm({ note: 'Café notes' }));
+        assert.deepEqual(fake.uploads.at(-1).metadata, { filename: 'Caf%C3%A9%20notes' });
+        assert.equal((await app.get('/files')).json().at(-1).name, 'Café notes');
+    });
+});
