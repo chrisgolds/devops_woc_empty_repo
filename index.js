@@ -26,12 +26,16 @@ const sharedKeyCredential = new StorageSharedKeyCredential(storage.accountName, 
 const blobServiceClient = new BlobServiceClient(storage.url, sharedKeyCredential);
 const containerClient = blobServiceClient.getContainerClient(storage.containerName);
 
-if (!isProduction) {
-    console.log(`Using Azurite storage emulator at ${storage.url}`);
-    // A fresh emulator starts empty, so create the container there on startup.
-    containerClient.createIfNotExists()
-        .catch(err => console.error('Error creating container:', err));
-}
+// A fresh emulator starts empty, so create the container there on startup.
+const containerReady = isProduction
+    ? Promise.resolve()
+    : (console.log(`Using Azurite storage emulator at ${storage.url}`),
+        containerClient.createIfNotExists()
+            .catch(err => console.error('Error creating container:', err)));
+
+// Blob metadata key holding the display name entered on the front end.
+// Metadata values must be header-safe ASCII, so the name is URI-encoded.
+const FILE_NAME_METADATA_KEY = 'filename';
 
 const filesDataPath = './filesData.json';
 
@@ -47,7 +51,42 @@ const saveFilesData = (files) => {
     fs.writeFileSync(filesDataPath, JSON.stringify(files, null, 2));
 };
 
+// Rebuilds the file list from the blobs in the container, using the display
+// name stored in each blob's metadata (falling back to the blob name).
+const loadFilesFromBlobs = async () => {
+    const blobFiles = [];
+    for await (const blob of containerClient.listBlobsFlat({ includeMetadata: true })) {
+        const storedName = blob.metadata?.[FILE_NAME_METADATA_KEY];
+        let name = blob.name;
+        if (storedName) {
+            try {
+                name = decodeURIComponent(storedName);
+            } catch {
+                name = storedName;
+            }
+        }
+        blobFiles.push({ name, key: blob.name });
+    }
+    return blobFiles;
+};
+
 let files = loadFilesData();
+
+// When the container app scales to zero the local filesData.json is lost, so
+// on a cold start with no saved data, repopulate the list from Blob Storage.
+const filesReady = files.length > 0
+    ? Promise.resolve()
+    : containerReady
+        .then(loadFilesFromBlobs)
+        .then(blobFiles => {
+            if (blobFiles.length > 0) {
+                // Keep anything uploaded while the listing was in progress.
+                const known = new Set(blobFiles.map(file => file.key));
+                files = [...blobFiles, ...files.filter(file => !known.has(file.key))];
+                saveFilesData(files);
+            }
+        })
+        .catch(err => console.error('Error loading files from Blob Storage:', err));
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
@@ -78,7 +117,9 @@ app.post('/upload', upload.single('file'), async (req, res) => {
         try {
             const blockBlobClient = containerClient.getBlockBlobClient(blobName);
 
-            await blockBlobClient.uploadFile(req.file.path);
+            await blockBlobClient.uploadFile(req.file.path, {
+                metadata: { [FILE_NAME_METADATA_KEY]: encodeURIComponent(fileName) },
+            });
             fs.unlinkSync(req.file.path); // remove the file locally after upload
 
             files.push({ name: fileName, key: blobName });
@@ -94,17 +135,18 @@ app.post('/upload', upload.single('file'), async (req, res) => {
     }
 });
 
-app.get('/files', (req, res) => {
+app.get('/files', async (req, res) => {
+    await filesReady;
     res.json(files);
 });
 
 app.delete('/files/:key', async (req, res) => {
     const fileKey = req.params.key;
+    await filesReady;
 
     try {
         const blockBlobClient = containerClient.getBlockBlobClient(fileKey);
         await blockBlobClient.delete();
-        console.log(JSON.stringify({ event: 'file_delete', blobName: fileKey }));
 
         files = files.filter(file => file.key !== fileKey);
         saveFilesData(files);
